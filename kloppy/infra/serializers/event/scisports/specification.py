@@ -681,16 +681,50 @@ class DRIBBLE(EVENT):
 
 
 class INTERCEPTION(EVENT):
-    """SciSports 5/Interception event."""
+    """SciSports 5/Interception event.
+
+    SciSports file three different actions under this base type, and only one
+    of them is an interception. RECOVERY is a player picking up a loose ball
+    (in four 2026/27 exports, 177-219 a match against 4-39 interceptions, and
+    never on the same second as that player's own interception or duel), which
+    is what kloppy's RECOVERY means and what Stats Perform's ball recovery
+    counts. GOALKEEPER_CLAIM is only ever by the keeper, and is a claim.
+    """
+
+    class SUB_TYPE(Enum, metaclass=TypesEnumMeta):
+        INTERCEPTION = 500
+        RECOVERY = 501
+        GOALKEEPER_CLAIM = 502
 
     def _create_events(
         self, event_factory: EventFactory, **generic_event_kwargs
     ) -> List[Event]:
-        # Most interceptions are successful by definition
-        result = InterceptionResult.SUCCESS
+        # Compared by value rather than through SUB_TYPE(...), which raises
+        # on an id it does not know: a sub type SciSports add later stays an
+        # interception, as every sub type was before this split.
+        sub_type_id = self.raw_event.get("subTypeId")
 
+        if sub_type_id == INTERCEPTION.SUB_TYPE.RECOVERY.value:
+            recovery_event = event_factory.build_recovery(
+                result=None,
+                qualifiers=None,
+                **generic_event_kwargs,
+            )
+            return [recovery_event]
+
+        if sub_type_id == INTERCEPTION.SUB_TYPE.GOALKEEPER_CLAIM.value:
+            goalkeeper_event = event_factory.build_goalkeeper_event(
+                result=None,
+                qualifiers=[
+                    GoalkeeperQualifier(value=GoalkeeperActionType.CLAIM)
+                ],
+                **generic_event_kwargs,
+            )
+            return [goalkeeper_event]
+
+        # Most interceptions are successful by definition
         interception_event = event_factory.build_interception(
-            result=result,
+            result=InterceptionResult.SUCCESS,
             qualifiers=None,
             **generic_event_kwargs,
         )

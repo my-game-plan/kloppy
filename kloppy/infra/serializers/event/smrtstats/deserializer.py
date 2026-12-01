@@ -25,7 +25,9 @@ from kloppy.domain import (
     GoalkeeperQualifier,
     GoalkeeperActionType,
     Ground,
+    InterceptionQualifier,
     InterceptionResult,
+    InterceptionType,
     Metadata,
     Orientation,
     PassEvent,
@@ -304,7 +306,6 @@ ON_BALL_ACTION_IDS = OPEN_PLAY_ACTION_IDS - DERIVED_POSSESSION_ACTION_IDS
 
 ACTION_IDS_TO_IGNORE = [
     FIRST_HALF,
-    RECOVERED_BALL,
     DRIBBLING,
     GS_OPP_CREATED,
     GS_OPP_NOT_SCORED,
@@ -382,6 +383,33 @@ CARD_IDS = [YELLOW_CARD, RED_CARD, YELLOW_RED_CARD]
 FOUL_IDS = [FOUL, OFFSIDE]
 
 BALL_OWNING_IDS = PASS_IDS + TAKE_ON_IDS + SHOT_IDS
+
+# The markers that already record how a player won the ball. SmrtStats tag a
+# RECOVERED_BALL wherever a team's possession begins, and the auto-generated
+# feeds (`auto_generated: true`, one RECOVERED_BALL per opponent LOST_BALL)
+# put one on the same second as the interception, tackle, duel or keeper
+# action that did the winning. Kept as well, that is two events for one
+# regain: in 765438 and 767145, 60 and 97-100 of a team's recoveries sat
+# within a second of such a marker by the same player. Stats Perform, the
+# reference, records one or the other (5 % of its recoveries follow the same
+# player's interception or duel), so the duplicate is dropped and the marker
+# that says how the ball was won is kept.
+REGAIN_ACTION_IDS = frozenset(
+    INTERCEPTION_IDS
+    + [
+        TACKLE,
+        DUEL,
+        AERIAL_DUEL,
+        PICKING_UP,
+        GK_INTERCEPTION_PLUS,
+        GK_INTERCEPTION_MINUS,
+        EFFECTIVE_SAVE,
+        BOUNCING_SAVE_PLUS,
+        BOUNCING_SAVE_MINUS,
+        KEEPER_PICK_UP,
+    ]
+)
+REGAIN_DUPLICATE_WINDOW = 1.0
 
 LINEUP_INFORMATION_EVENTS = list(POSITIONS.keys()) + [FIRST_HALF]
 
@@ -677,6 +705,35 @@ def _parse_substitution(
     )
 
     return substitution_kwargs, substitution_generic_event_kwargs
+
+
+def _duplicate_recovery_ids(raw_events: Dict) -> set:
+    """The RECOVERED_BALL markers that only repeat a regain another marker of
+    the same player already records, within REGAIN_DUPLICATE_WINDOW seconds.
+    See REGAIN_ACTION_IDS."""
+    regain_seconds: Dict[object, List[float]] = {}
+    recoveries = []
+    for list_name in (
+        "first_half_markers",
+        "first_extra_time_markers",
+        "second_extra_time_markers",
+        "second_half_markers",
+    ):
+        for raw_event in raw_events.get(list_name) or []:
+            if raw_event["action_id"] in REGAIN_ACTION_IDS:
+                regain_seconds.setdefault(raw_event["creator_id"], []).append(
+                    raw_event["second"]
+                )
+            elif raw_event["action_id"] == RECOVERED_BALL:
+                recoveries.append(raw_event)
+    return {
+        raw_event["id"]
+        for raw_event in recoveries
+        if any(
+            abs(second - raw_event["second"]) <= REGAIN_DUPLICATE_WINDOW
+            for second in regain_seconds.get(raw_event["creator_id"], [])
+        )
+    }
 
 
 def _parse_interception(raw_event: Dict) -> Dict:
@@ -1462,6 +1519,7 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
             away=match_info["away_team_score"],
         )
         possession_team = None
+        duplicate_recovery_ids = _duplicate_recovery_ids(raw_data)
 
         events = []
         seen_fingerprints = set()
@@ -1504,6 +1562,7 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
                 action_title = raw_event["action"]["title"].lower()
                 if (
                     action_id not in ACTION_IDS_TO_IGNORE
+                    and event_id not in duplicate_recovery_ids
                     and not _is_formation(raw_event)
                     and raw_event["creator_team_id"]
                     and raw_event["creator_id"]
@@ -1603,7 +1662,7 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
                             ),
                             **generic_event_kwargs,
                         )
-                    elif action_id == PICKING_UP:
+                    elif action_id in (RECOVERED_BALL, PICKING_UP):
                         event = self.event_factory.build_recovery(
                             result=None,
                             qualifiers=None,
@@ -1622,10 +1681,15 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
                             **generic_event_kwargs,
                         )
                     elif action_id in GOALKEEPER_IDS:
-                        # EFFECTIVE_SAVE can be performed by field players
-                        # In that case, create a recovery event instead
-                        # Try to get current position from positions container,
-                        # fall back to starting position
+                        # An EFFECTIVE_SAVE ("Supersaves") by a field player
+                        # is a shot block: all 13 in the four feeds measured
+                        # sit on the same second as the opponent's "Blocked
+                        # shot". Stats Perform files the same action (a save
+                        # with qualifier 94) as an interception with
+                        # SHOT_BLOCK, so it is one here too. Its result is
+                        # left open: whether the blocking team kept the ball
+                        # is told by the RECOVERED_BALL that follows if it
+                        # did, which is what opens their possession.
                         current_position = (
                             player.starting_position if player else None
                         )
@@ -1634,9 +1698,14 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
                             action_id == EFFECTIVE_SAVE
                             and current_position != PositionType.Goalkeeper
                         ):
-                            event = self.event_factory.build_recovery(
+                            event = self.event_factory.build_interception(
                                 result=None,
-                                qualifiers=_get_event_qualifiers(raw_event),
+                                qualifiers=_get_event_qualifiers(raw_event)
+                                + [
+                                    InterceptionQualifier(
+                                        value=InterceptionType.SHOT_BLOCK
+                                    )
+                                ],
                                 **generic_event_kwargs,
                             )
                         else:
