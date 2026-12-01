@@ -37,7 +37,9 @@ from kloppy.domain import (
     EventDataset,
     FormationType,
     ImperialPitchDimensions,
+    InterceptionQualifier,
     InterceptionResult,
+    InterceptionType,
     Orientation,
     PassResult,
     Point,
@@ -297,7 +299,18 @@ class TestSmrtStatsInterceptionEvent:
     def test_deserialize_all(self, dataset: EventDataset):
         """It should deserialize all interception events"""
         events = dataset.find_all("interception")
-        assert len(events) == 20
+        # 20 interception markers + 6 Supersaves by field players, which are
+        # shot blocks
+        assert len(events) == 26
+        blocks = [
+            e
+            for e in events
+            if InterceptionType.SHOT_BLOCK
+            in e.get_qualifier_values(InterceptionQualifier)
+        ]
+        assert len(blocks) == 6
+        assert all(e.raw_event["action_id"] == 71 for e in blocks)
+        assert all(e.result is None for e in blocks)
 
     def test_attributes(self, dataset: EventDataset):
         """Verify specific attributes of interceptions"""
@@ -441,14 +454,18 @@ class TestSmrtStatsDuelEvent:
 class TestSmrtStatsGoalkeeperEvent:
     def test_deserialize_all(self, dataset: EventDataset):
         """It should deserialize all goalkeeper events"""
-        # EFFECTIVE_SAVE events by field players are now recovery events
+        # EFFECTIVE_SAVE events by field players are shot blocks, not
+        # goalkeeper events (see TestSmrtStatsInterceptionEvent)
         events = dataset.find_all("goalkeeper")
         assert len(events) == 9
 
-        # Field player saves should be recovery events
-        recovery_events = dataset.find_all("recovery")
-        # Original recovery events + field player EFFECTIVE_SAVE events
-        assert len(recovery_events) == 6
+    def test_recovered_balls_are_recoveries(self, dataset: EventDataset):
+        """Each "Recovered balls" marker is a recovery, except the ones that
+        repeat a regain the same player's own marker already records within a
+        second: 86 markers, 6 of them such repeats."""
+        recoveries = dataset.find_all("recovery")
+        assert len(recoveries) == 80
+        assert all(e.raw_event["action_id"] == 29 for e in recoveries)
 
     def test_save(self, dataset: EventDataset):
         """It should deserialaize goalkeeper saves"""
@@ -2340,10 +2357,13 @@ class TestSmrtStatsMissingStartingLineup:
         assert save.event_type == EventType.GOALKEEPER
         assert save.player.player_id == "202516"
 
-    def test_a_save_by_an_outfield_starter_is_a_recovery(self, dataset):
+    def test_a_save_by_an_outfield_starter_is_a_shot_block(self, dataset):
         block = dataset.get_event_by_id("618744443")
 
-        assert block.event_type == EventType.RECOVERY
+        assert block.event_type == EventType.INTERCEPTION
+        assert block.get_qualifier_value(InterceptionQualifier) == (
+            InterceptionType.SHOT_BLOCK
+        )
         assert block.player.player_id == "475697"
 
     def test_the_starters_play_the_whole_match(self, dataset):

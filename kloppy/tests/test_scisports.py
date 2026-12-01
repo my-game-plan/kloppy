@@ -445,22 +445,22 @@ class TestSciSportsInterceptionEvent:
     def test_deserialize_all(self, dataset: EventDataset):
         """It should deserialize all interception events"""
         events = dataset.find_all("interception")
-        assert len(events) == 214  # INTERCEPTION + BLOCK events combined
+        # 38 INTERCEPTION/INTERCEPTION + 13 BLOCK. The 162 INTERCEPTION/
+        # RECOVERY are recoveries and the one GOALKEEPER_CLAIM a claim.
+        assert len(events) == 51
 
     def test_interception_event(self, dataset: EventDataset):
         """Verify specific attributes of interception event"""
         # Find the specific interception event
-        interception_event = dataset.get_event_by_id("27")
+        interception_event = dataset.get_event_by_id("77")
         assert interception_event is not None
         assert isinstance(interception_event, InterceptionEvent)
 
         # Check basic properties
         assert interception_event.event_type == EventType.INTERCEPTION
-        assert interception_event.player.name == "Player 16"
-        assert interception_event.team.name == "Team Beta"
-
-        # Check coordinates
-        assert interception_event.coordinates == Point(-10.5, 20.4)
+        assert interception_event.player.name == "Player 15"
+        assert interception_event.team.name == "Team Alpha"
+        assert interception_event.raw_event["subTypeName"] == "INTERCEPTION"
 
         # Check that this was originally an interception
         assert (
@@ -483,8 +483,26 @@ class TestSciSportsInterceptionEvent:
             if e.result == InterceptionResult.LOST
         ]
 
-        assert len(successful_interceptions) == 201
+        assert len(successful_interceptions) == 38
         assert len(lost_interceptions) == 13
+
+    def test_a_recovery_sub_type_is_a_recovery(self, dataset: EventDataset):
+        """SciSports file a loose-ball recovery as INTERCEPTION/RECOVERY."""
+        recovery = dataset.get_event_by_id("27")
+        assert recovery.event_type == EventType.RECOVERY
+        assert recovery.player.name == "Player 16"
+        assert recovery.team.name == "Team Beta"
+        assert recovery.coordinates == Point(-10.5, 20.4)
+
+        assert len(dataset.find_all("recovery")) == 162
+
+    def test_a_goalkeeper_claim_is_a_claim(self, dataset: EventDataset):
+        claim = dataset.get_event_by_id("879")
+        assert claim.event_type == EventType.GOALKEEPER
+        assert claim.player.name == "Player 08"
+        assert claim.get_qualifier_value(GoalkeeperQualifier) == (
+            GoalkeeperActionType.CLAIM
+        )
 
 
 class TestSciSportsFoulEvent:
@@ -764,7 +782,8 @@ class TestSciSportsGoalkeeperEvent:
     def test_deserialize_all(self, dataset: EventDataset):
         """It should deserialize all goalkeeper events"""
         events = dataset.find_all("goalkeeper")
-        assert len(events) == 16
+        # 16 KEEPER_SAVE + 1 INTERCEPTION/GOALKEEPER_CLAIM
+        assert len(events) == 17
 
     def test_goalkeeper_event(self, dataset: EventDataset):
         """Verify specific attributes of goalkeeper event"""
@@ -792,8 +811,14 @@ class TestSciSportsGoalkeeperEvent:
             in e.get_qualifier_values(GoalkeeperQualifier)
         ]
 
-        # All goalkeeper events from KEEPER_SAVE should have SAVE qualifier
-        assert len(save_events) == len(gk_events)
+        # Every KEEPER_SAVE is a save; the one other goalkeeper event is the
+        # claim.
+        keeper_saves = [
+            e
+            for e in gk_events
+            if e.raw_event["baseTypeName"] == "KEEPER_SAVE"
+        ]
+        assert len(save_events) == len(keeper_saves) == 16
 
     def test_body_part_qualifiers(self, dataset: EventDataset):
         """Test body part qualifiers in goalkeeper events"""
