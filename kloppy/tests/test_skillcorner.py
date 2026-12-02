@@ -32,6 +32,10 @@ class TestSkillCornerTracking:
         return base_dir / "files/skillcorner_v3_raw_data.jsonl"
 
     @pytest.fixture
+    def raw_data_v4(self, base_dir) -> str:
+        return base_dir / "files/skillcorner_v4_raw_data.jsonl"
+
+    @pytest.fixture
     def raw_data_timestamp(self, base_dir) -> str:
         return base_dir / "files/skillcorner_structured_data_timestamp.json"
 
@@ -221,3 +225,35 @@ class TestSkillCornerTracking:
         assert dataset.records[10].players_data[
             away_team_gk
         ].coordinates == Point(x=-41.97, y=-0.61)
+
+    def test_correct_deserialization_v4(
+        self, raw_data_v4: Path, meta_data_v3: Path
+    ):
+        dataset = skillcorner.load(
+            meta_data=meta_data_v3,
+            raw_data=raw_data_v4,
+            coordinates="skillcorner",
+            include_empty_frames=False,
+        )
+
+        assert [r.frame_id for r in dataset.records] == [
+            20,
+            21,
+            22,
+            60977,
+            60978,
+            60979,
+        ]
+        home_team, away_team = dataset.metadata.teams
+        frames = {r.frame_id: r for r in dataset.records}
+
+        # Possession is named by team id in v4
+        assert frames[20].ball_owning_team is None
+        assert frames[22].ball_owning_team == home_team
+        assert frames[60977].ball_owning_team == away_team
+
+        # Every player position is kept, however uncertain
+        assert len(frames[21].players_data) == 22
+        # A ball position SkillCorner expects 4.5 m off or more is dropped
+        assert frames[21].ball_coordinates is None
+        assert frames[22].ball_coordinates == Point3D(x=0.04, y=-0.37, z=0.2)

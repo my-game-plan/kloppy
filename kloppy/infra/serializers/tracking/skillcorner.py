@@ -33,6 +33,14 @@ logger = logging.getLogger(__name__)
 
 frame_rate = 10
 
+# Tracking v4 gives every position the error SkillCorner expects on it
+# (dist_pred_error, metres). A ball position is dropped from the lowest band of
+# SkillCorner's own v4 Ball Quality Index upward: QI 0 starts at 4.5 m (Tracking
+# v4 spec, Appendix D). Player positions are all kept, as in v3, which already
+# delivered predicted positions without an error: on a 2026 HNL match a 3.95 m
+# player cut left a player missing in a third of the frames.
+MAX_BALL_POSITION_ERROR = 4.5
+
 position_types_mapping: Dict[int, PositionType] = {
     1: PositionType.Unknown,
     2: PositionType.CenterBack,  # Provider: CB
@@ -185,7 +193,12 @@ class SkillCornerDeserializer(TrackingDataDeserializer[SkillCornerInputs]):
             frame["possession"], teams
         )
 
-        ball_coordinates = cls._raw_coordinates_to_point(frame["ball_data"])
+        ball_error = frame["ball_data"].get("dist_pred_error")
+        ball_coordinates = (
+            cls._raw_coordinates_to_point(frame["ball_data"])
+            if ball_error is None or ball_error < MAX_BALL_POSITION_ERROR
+            else None
+        )
 
         players_data = {}
 
@@ -255,6 +268,13 @@ class SkillCornerDeserializer(TrackingDataDeserializer[SkillCornerInputs]):
     def _get_ball_owning_team(
         cls, possession: Dict, teams: List[Team]
     ) -> Optional[Team]:
+        # v4 names the team by id, v3 by group.
+        team_id = possession.get("team_id")
+        if team_id is not None:
+            return next(
+                (team for team in teams if team.team_id == team_id), None
+            )
+
         ball_owning_team = possession.get("group")
 
         if ball_owning_team == "home team":
