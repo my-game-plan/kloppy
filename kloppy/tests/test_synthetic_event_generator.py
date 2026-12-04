@@ -366,6 +366,25 @@ class TestSyntheticEventGenerator:
         assert receipt.timestamp >= between.timestamp
         assert receipt_idx > ids.index(between.event_id)
 
+    def test_ball_receipt_never_follows_the_next_event(self, base_dir):
+        # StatsBomb states the arrival as the pass timestamp plus a float
+        # duration, which lands just past the next event (Watford - Blackburn
+        # 4072077: 51:48.867397 against a miscontrol at 51:48.867000). The
+        # receipt must not run ahead of the event that comes after it.
+        dataset = self._load_dataset_statsbomb(base_dir).add_synthetic_event(
+            EventType.BALL_RECEIPT
+        )
+
+        events = dataset.events
+        out_of_order = [
+            (receipt.event_id, receipt.timestamp, following.timestamp)
+            for receipt, following in zip(events, events[1:])
+            if receipt.event_id.startswith("ball_receipt-")
+            and following.period == receipt.period
+            and following.timestamp < receipt.timestamp
+        ]
+        assert not out_of_order
+
 
 class TestOwnGoalForDomain:
     """Domain-level tests for the new GoalQualifier and OwnGoalForEvent."""

@@ -87,7 +87,7 @@ class SyntheticBallReceiptGenerator(SyntheticEventGenerator):
                     if event.receive_timestamp:
                         receive_timestamp = event.receive_timestamp
                     else:
-                        estimated_receive_timestamp = event.timestamp + timedelta(
+                        receive_timestamp = event.timestamp + timedelta(
                             seconds=dataset.metadata.pitch_dimensions.distance_between(
                                 event.coordinates,
                                 event.receiver_coordinates,
@@ -95,13 +95,18 @@ class SyntheticBallReceiptGenerator(SyntheticEventGenerator):
                             )
                             / self.pass_velocity_estimate_ms
                         )
-                        if next_event.period == event.period:
-                            receive_timestamp = min(
-                                estimated_receive_timestamp,
-                                next_event.timestamp,
-                            )
-                        else:
-                            receive_timestamp = estimated_receive_timestamp
+                    # The ball cannot arrive after the action that decided the
+                    # receipt, whether we estimated the arrival or the provider
+                    # stated it. StatsBomb states it as the pass timestamp plus
+                    # a float duration, which lands up to a millisecond past
+                    # the next event on most passes (765 of a match: Watford -
+                    # Blackburn 4072077). Out of order by even that much, the
+                    # receipt breaks every consumer that walks the events in
+                    # time, and minutes played went negative for a substitute.
+                    if next_event.period == event.period:
+                        receive_timestamp = min(
+                            receive_timestamp, next_event.timestamp
+                        )
 
                     generic_event_args = {
                         "event_id": f"ball_receipt-{event.event_id}",
