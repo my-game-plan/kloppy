@@ -914,14 +914,20 @@ def _advance_starts_to_kickoff(
 
 
 def _place_shot_reactions_after_shots(events: List[Event]) -> List[Event]:
-    """Move the opponent's reactions to a shot from before it to after it.
+    """Put the opponent's reactions to a shot after it, stamped just later.
 
-    Only within the shot's own second: the events stamped with the shot's
-    period and timestamp that come before it, back to the previous shot on that
-    second (a reaction sitting after an earlier shot is already in place). A
-    moved reaction keeps its relative order and is stamped
-    `SHOT_REACTION_OFFSET` after the shot.
+    Only within the shot's own second. A reaction listed before the shot, back
+    to the previous shot on that second, is moved behind it. A reaction already
+    listed after it, up to the next shot, stays behind it. Either way it ends up
+    after the shot's other events on that second, keeping its relative order,
+    and is stamped `SHOT_REACTION_OFFSET` after the shot: a consumer that cannot
+    order events sharing a timestamp (a "what happened after the shot" query)
+    sees every save and block, and time never runs backwards.
     """
+    return _stamp_reactions_after_shots(_move_reactions_behind_shots(events))
+
+
+def _move_reactions_behind_shots(events: List[Event]) -> List[Event]:
     placed: List[Event] = []
     for event in events:
         if event.event_type != EventType.SHOT:
@@ -948,10 +954,38 @@ def _place_shot_reactions_after_shots(events: List[Event]) -> List[Event]:
         moved = {id(e) for e in reactions}
         placed[start:] = [e for e in same_second if id(e) not in moved]
         placed.append(event)
-        for reaction in reactions:
-            reaction.timestamp = event.timestamp + SHOT_REACTION_OFFSET
-            placed.append(reaction)
+        placed.extend(reactions)
     return placed
+
+
+def _stamp_reactions_after_shots(events: List[Event]) -> List[Event]:
+    stamped: List[Event] = []
+    i = 0
+    while i < len(events):
+        stamped.append(events[i])
+        i += 1
+        if stamped[-1].event_type != EventType.SHOT:
+            continue
+        shot = stamped[-1]
+        rest, reactions = [], []
+        while (
+            i < len(events)
+            and events[i].period == shot.period
+            and events[i].timestamp == shot.timestamp
+            and events[i].event_type != EventType.SHOT
+        ):
+            event = events[i]
+            if (
+                event.team != shot.team
+                and event.raw_event["action_id"] in SHOT_REACTION_IDS
+            ):
+                event.timestamp = shot.timestamp + SHOT_REACTION_OFFSET
+                reactions.append(event)
+            else:
+                rest.append(event)
+            i += 1
+        stamped.extend(rest + reactions)
+    return stamped
 
 
 def _license_period_starts(
