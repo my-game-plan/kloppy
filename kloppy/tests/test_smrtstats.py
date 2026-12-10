@@ -2453,17 +2453,20 @@ class TestSmrtStatsShotReactionOrder:
                 ), f"{events[j].event_id} answers shot {shot.event_id} but comes first"
                 j -= 1
 
-    def test_moved_reactions_follow_their_shot(self, dataset: EventDataset):
-        """The fixture lists seven saves and blocks before the shot they
-        answer (counted on the raw file: four on a shot on target, three on a
-        blocked shot). Each now follows its shot, stamped 0.1s later."""
-        moved = [
+    def test_reactions_follow_their_shot_stamped_later(
+        self, dataset: EventDataset
+    ):
+        """The fixture has thirteen saves and blocks on the second of the shot
+        they answer (counted on the file read in list order: seven listed
+        before the shot, six after it). Each now follows its shot, stamped
+        0.1s later, so none shares the shot's timestamp."""
+        stamped = [
             (events_ix, e)
             for events_ix, e in enumerate(dataset.records)
             if e.timestamp.total_seconds() % 1
         ]
-        assert len(moved) == 7
-        for ix, reaction in moved:
+        assert len(stamped) == 13
+        for ix, reaction in stamped:
             shot = next(
                 e
                 for e in reversed(dataset.records[:ix])
@@ -2474,3 +2477,24 @@ class TestSmrtStatsShotReactionOrder:
                 seconds=0.1
             )
             assert shot.result != ShotResult.GOAL
+
+    def test_no_opponent_reaction_shares_a_shots_timestamp(
+        self, dataset: EventDataset
+    ):
+        """A consumer that cannot order events sharing a timestamp must still
+        see every save and block as after the shot."""
+        shots = [e for e in dataset.records if e.event_type == EventType.SHOT]
+        for shot in shots:
+            for e in dataset.records:
+                assert not (
+                    e.period == shot.period
+                    and e.timestamp == shot.timestamp
+                    and e.team != shot.team
+                    and e.raw_event["action_id"] in SHOT_REACTION_IDS
+                ), f"{e.event_id} answers shot {shot.event_id} on its timestamp"
+
+    def test_time_never_runs_backwards(self, dataset: EventDataset):
+        events = dataset.records
+        for prev, event in zip(events, events[1:]):
+            if prev.period == event.period:
+                assert event.timestamp >= prev.timestamp, event.event_id
