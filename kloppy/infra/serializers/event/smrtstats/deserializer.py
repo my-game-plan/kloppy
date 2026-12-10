@@ -413,6 +413,29 @@ REGAIN_DUPLICATE_WINDOW = 1.0
 
 LINEUP_INFORMATION_EVENTS = list(POSITIONS.keys()) + [FIRST_HALF]
 
+# The opponent's reactions to a shot: a save, a block, the keeper picking the
+# ball up, a recovery. SmrtStats stamps whole seconds and often lists these
+# before the shot they answer when both fall on the same second. Read in that
+# order, the shot's previous action is its own save, which leaks the outcome
+# into anything that looks at the action before a shot (xG learned "previous
+# action is a save -> no goal": 425 such shots, 0 goals, TAS-4669). A failed
+# keeper claim (GK_INTERCEPTION_MINUS) and a clearance are left alone: both
+# can genuinely come before a shot on the same second.
+SHOT_REACTION_IDS = frozenset(
+    [
+        EFFECTIVE_SAVE,
+        BOUNCING_SAVE_PLUS,
+        BOUNCING_SAVE_MINUS,
+        PICKING_UP,
+        KEEPER_PICK_UP,
+        RECOVERED_BALL,
+    ]
+)
+# How far after the shot a reaction moved behind it is stamped, so that a
+# consumer sorting on time keeps the order too.
+SHOT_REACTION_OFFSET = timedelta(seconds=0.1)
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -888,6 +911,47 @@ def _advance_starts_to_kickoff(
             continue
         advanced.append((pid, float(kickoff), end))
     return advanced
+
+
+def _place_shot_reactions_after_shots(events: List[Event]) -> List[Event]:
+    """Move the opponent's reactions to a shot from before it to after it.
+
+    Only within the shot's own second: the events stamped with the shot's
+    period and timestamp that come before it, back to the previous shot on that
+    second (a reaction sitting after an earlier shot is already in place). A
+    moved reaction keeps its relative order and is stamped
+    `SHOT_REACTION_OFFSET` after the shot.
+    """
+    placed: List[Event] = []
+    for event in events:
+        if event.event_type != EventType.SHOT:
+            placed.append(event)
+            continue
+        start = len(placed)
+        while (
+            start > 0
+            and placed[start - 1].period == event.period
+            and placed[start - 1].timestamp == event.timestamp
+            and placed[start - 1].event_type != EventType.SHOT
+        ):
+            start -= 1
+        same_second = placed[start:]
+        reactions = [
+            e
+            for e in same_second
+            if e.team != event.team
+            and e.raw_event["action_id"] in SHOT_REACTION_IDS
+        ]
+        if not reactions:
+            placed.append(event)
+            continue
+        moved = {id(e) for e in reactions}
+        placed[start:] = [e for e in same_second if id(e) not in moved]
+        placed.append(event)
+        for reaction in reactions:
+            reaction.timestamp = event.timestamp + SHOT_REACTION_OFFSET
+            placed.append(reaction)
+    return placed
 
 
 def _license_period_starts(
@@ -1779,6 +1843,7 @@ class SmrtStatsDeserializer(EventDataDeserializer[SmrtStatsInputs]):
                     if self.should_include_event(event):
                         events.append(transformer.transform_event(event))
 
+        events = _place_shot_reactions_after_shots(events)
         self.mark_events_as_assists(events)
 
         metadata = Metadata(
