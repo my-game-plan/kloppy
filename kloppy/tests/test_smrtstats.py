@@ -16,6 +16,7 @@ from kloppy.infra.serializers.event.smrtstats.deserializer import (
     MATCH_END,
     RECOVERED_BALL,
     SECOND_HALF,
+    SHOT_REACTION_IDS,
     SUBSTITUTION,
     SmrtStatsDeserializer,
     _advance_starts_to_kickoff,
@@ -2425,3 +2426,51 @@ class TestSmrtStatsFormations:
         teams = {t.team_id: t for t in dataset.metadata.teams}
         assert teams["12772"].starting_formation == FormationType("5-3-2")
         assert teams["12809"].starting_formation == FormationType("4-1-4-1")
+
+
+class TestSmrtStatsShotReactionOrder:
+    """SmrtStats stamps whole seconds and lists a save or recovery before the
+    shot it answers when both fall on the same second. Read in that order the
+    shot's previous action is its own save (TAS-4669)."""
+
+    def test_no_opponent_reaction_before_a_shot_on_its_second(
+        self, dataset: EventDataset
+    ):
+        events = dataset.records
+        for ix, shot in enumerate(events):
+            if shot.event_type != EventType.SHOT:
+                continue
+            j = ix - 1
+            while (
+                j >= 0
+                and events[j].period == shot.period
+                and events[j].timestamp == shot.timestamp
+                and events[j].event_type != EventType.SHOT
+            ):
+                assert not (
+                    events[j].team != shot.team
+                    and events[j].raw_event["action_id"] in SHOT_REACTION_IDS
+                ), f"{events[j].event_id} answers shot {shot.event_id} but comes first"
+                j -= 1
+
+    def test_moved_reactions_follow_their_shot(self, dataset: EventDataset):
+        """The fixture lists seven saves and blocks before the shot they
+        answer (counted on the raw file: four on a shot on target, three on a
+        blocked shot). Each now follows its shot, stamped 0.1s later."""
+        moved = [
+            (events_ix, e)
+            for events_ix, e in enumerate(dataset.records)
+            if e.timestamp.total_seconds() % 1
+        ]
+        assert len(moved) == 7
+        for ix, reaction in moved:
+            shot = next(
+                e
+                for e in reversed(dataset.records[:ix])
+                if e.event_type == EventType.SHOT
+            )
+            assert shot.team != reaction.team
+            assert reaction.timestamp == shot.timestamp + timedelta(
+                seconds=0.1
+            )
+            assert shot.result != ShotResult.GOAL
