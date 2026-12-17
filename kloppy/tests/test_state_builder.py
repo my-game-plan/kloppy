@@ -4,9 +4,15 @@ from itertools import groupby
 
 from kloppy import statsbomb, statsperform
 from kloppy.domain import Event, EventDataset, EventType, FormationType
-from kloppy.domain.models.event import PossessionSwitchQualifier, PossessionSwitchType
+from kloppy.domain.models.event import (
+    PossessionSwitchQualifier,
+    PossessionSwitchType,
+)
 from kloppy.domain.services.state_builder.builder import StateBuilder
-from kloppy.domain.services.state_builder.builders.phase_of_play import PhaseOfPlay, PhaseOfPlayType
+from kloppy.domain.services.state_builder.builders.phase_of_play import (
+    PhaseOfPlay,
+    PhaseOfPlayType,
+)
 from kloppy.utils import performance_logging
 
 
@@ -55,7 +61,10 @@ class TestStateBuilder:
             dataset_with_state = dataset.add_state("sequence")
 
         events_per_sequence = defaultdict(int)
-        poss_switch = {PossessionSwitchType.LOSE: [], PossessionSwitchType.GAIN: []}
+        poss_switch = {
+            PossessionSwitchType.LOSE: [],
+            PossessionSwitchType.GAIN: [],
+        }
         for sequence_id, events in groupby(
             dataset_with_state,
             lambda event: event.state["sequence"].sequence_id,
@@ -64,7 +73,9 @@ class TestStateBuilder:
             events_per_sequence[sequence_id] += len(events)
             for e in events:
                 if e.get_qualifier_value(PossessionSwitchQualifier):
-                    poss_switch[e.get_qualifier_value(PossessionSwitchQualifier)].append(e.event_type)
+                    poss_switch[
+                        e.get_qualifier_value(PossessionSwitchQualifier)
+                    ].append(e.event_type)
 
         assert events_per_sequence[1] == 3
         assert events_per_sequence[72] == 12
@@ -78,25 +89,37 @@ class TestStateBuilder:
             dataset_with_state = dataset.add_state("sequence")
 
         events_per_sequence = defaultdict(int)
-        poss_switch = {PossessionSwitchType.LOSE: [], PossessionSwitchType.GAIN: []}
+        poss_switch = {
+            PossessionSwitchType.LOSE: [],
+            PossessionSwitchType.GAIN: [],
+        }
 
         for sequence_id, events in groupby(
-            [e for e in dataset_with_state.events if e.state["sequence"].sequence_id is not None],
+            [
+                e
+                for e in dataset_with_state.events
+                if e.state["sequence"].sequence_id is not None
+            ],
             lambda event: event.state["sequence"].sequence_id,
         ):
             events = list(events)
 
             for e in events:
                 if e.get_qualifier_value(PossessionSwitchQualifier):
-                    poss_switch[e.get_qualifier_value(PossessionSwitchQualifier)].append(e.event_type)
+                    poss_switch[
+                        e.get_qualifier_value(PossessionSwitchQualifier)
+                    ].append(e.event_type)
 
             events_per_sequence[sequence_id] += len(events)
 
         assert events_per_sequence[1] == 5
-        assert events_per_sequence[89] == 12
+        # 88, not 89: one rebound before it no longer starts a sequence of its own
+        assert events_per_sequence[88] == 12
         # 2 deflections out for a corner are no longer complete (TAS-4194)
         assert len(poss_switch[PossessionSwitchType.GAIN]) == 141
-        assert len(poss_switch[PossessionSwitchType.LOSE]) == 174
+        # a pass hit out after winning back a blocked shot is a loss, now that it
+        # is not a one-event sequence of its own
+        assert len(poss_switch[PossessionSwitchType.LOSE]) == 175
 
     def test_lineup_state_builder(self, base_dir):
         dataset = self._load_dataset_statsbomb(
@@ -184,33 +207,41 @@ class TestStateBuilder:
         for event in events:
             assert event.state["phase_of_play"] is not None
 
-        build_up_event = dataset_with_state.get_event_by_id("ce508a95-38d3-4248-a50e-dc8d7e23230c")
+        build_up_event = dataset_with_state.get_event_by_id(
+            "ce508a95-38d3-4248-a50e-dc8d7e23230c"
+        )
         assert build_up_event.state["phase_of_play"] == PhaseOfPlay(
-            phase=PhaseOfPlayType.BUILD_UP,
-            team=build_up_event.team
+            phase=PhaseOfPlayType.BUILD_UP, team=build_up_event.team
         )
 
-        transition_event = dataset_with_state.get_event_by_id("f1cc47d6-4b19-45a6-beb9-33d67fc83f4b")
+        transition_event = dataset_with_state.get_event_by_id(
+            "f1cc47d6-4b19-45a6-beb9-33d67fc83f4b"
+        )
         assert transition_event.state["phase_of_play"] == PhaseOfPlay(
-            phase=PhaseOfPlayType.TRANSITION,
-            team=transition_event.team
+            phase=PhaseOfPlayType.TRANSITION, team=transition_event.team
         )
 
-        established_possession_event = dataset_with_state.get_event_by_id("d2d49535-0037-4b01-9d4c-7715dbb58665")
-        assert established_possession_event.state["phase_of_play"] == PhaseOfPlay(
+        established_possession_event = dataset_with_state.get_event_by_id(
+            "d2d49535-0037-4b01-9d4c-7715dbb58665"
+        )
+        assert established_possession_event.state[
+            "phase_of_play"
+        ] == PhaseOfPlay(
             phase=PhaseOfPlayType.ESTABLISHED_POSSESSION,
-            team=established_possession_event.team
+            team=established_possession_event.team,
         )
 
-        counter_attack_event = dataset_with_state.get_event_by_id("a2a1b8bd-5534-4262-b88c-41f520bc81f3")
+        counter_attack_event = dataset_with_state.get_event_by_id(
+            "a2a1b8bd-5534-4262-b88c-41f520bc81f3"
+        )
         assert counter_attack_event.state["phase_of_play"] == PhaseOfPlay(
             phase=PhaseOfPlayType.COUNTER_ATTACK,
-            team=counter_attack_event.team
+            team=counter_attack_event.team,
         )
 
-        set_play_event = dataset_with_state.get_event_by_id("66974d44-2bbe-4b87-abd1-601123630c79")
+        set_play_event = dataset_with_state.get_event_by_id(
+            "66974d44-2bbe-4b87-abd1-601123630c79"
+        )
         assert set_play_event.state["phase_of_play"] == PhaseOfPlay(
-            phase=PhaseOfPlayType.SET_PLAY,
-            team=set_play_event.team
+            phase=PhaseOfPlayType.SET_PLAY, team=set_play_event.team
         )
-

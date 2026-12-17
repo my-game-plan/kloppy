@@ -776,6 +776,47 @@ class TestKoraStatsFormation:
         )
 
 
+class TestKoraStatsBallOutAfterShot:
+    """A shot's "Ball Past Line" only counts when the ball really left play."""
+
+    @staticmethod
+    def _after(dataset, period_id, seconds):
+        return [
+            e.event_type
+            for e in dataset.events
+            if e.period.id == period_id
+            and 0 <= e.timestamp.total_seconds() - seconds < 3
+        ]
+
+    def test_dropped_when_play_goes_on(self, dataset: EventDataset):
+        """A shot on the post, picked up by the attackers a second later"""
+        post = next(
+            e
+            for e in dataset.events
+            if e.event_type == EventType.SHOT and e.result == ShotResult.POST
+        )
+        following = self._after(
+            dataset, post.period.id, post.timestamp.total_seconds()
+        )
+        assert following[:3] == [
+            EventType.SHOT,
+            EventType.RECOVERY,
+            EventType.SHOT,
+        ]
+
+    def test_kept_when_the_ball_is_out(self, dataset: EventDataset):
+        """Every shot off target past the end line, and every goal"""
+        ball_outs = [
+            e for e in dataset.events if e.event_type == EventType.BALL_OUT
+        ]
+        extras = [e.raw_event.get("extra") for e in ball_outs]
+        # 84 in the feed: 6 saves and 1 post where play went on are dropped.
+        assert len(ball_outs) == 77
+        assert extras.count("Side Line") == 45
+        assert extras.count("End Line") == 27
+        assert extras.count("Goal Line") == 5
+
+
 def test_add_synthetic_event(dataset: EventDataset):
     events_dataset = (
         dataset.add_synthetic_event(EventType.CARRY)

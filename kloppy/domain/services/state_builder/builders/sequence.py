@@ -11,6 +11,7 @@ from kloppy.domain import (
     BallOutEvent,
     FoulCommittedEvent,
     ShotEvent,
+    ShotResult,
     SetPieceQualifier,
     GoalkeeperEvent,
     GoalkeeperActionType,
@@ -52,7 +53,7 @@ EXCLUDED_OFF_BALL_EVENTS = (
     FormationChangeEvent,
 )
 
-CLOSE_SEQUENCE = (BallOutEvent, FoulCommittedEvent, ShotEvent)
+CLOSE_SEQUENCE = (BallOutEvent, FoulCommittedEvent)
 
 
 def is_ball_winning_defensive_action(event: Event) -> bool:
@@ -69,7 +70,9 @@ def is_failed_pass(event: Event) -> bool:
 
 
 def is_possessing_event(event: Event) -> bool:
-    if isinstance(event, (PassEvent, CarryEvent, RecoveryEvent, TakeOnEvent, ShotEvent)):
+    if isinstance(
+        event, (PassEvent, CarryEvent, RecoveryEvent, TakeOnEvent, ShotEvent)
+    ):
         return True
     elif isinstance(event, GoalkeeperEvent) and event.get_qualifier_value(
         GoalkeeperQualifier
@@ -98,7 +101,9 @@ def should_open_sequence(
         ):
             next_event = next_event.next_record
         can_open_sequence = (
-            next_event and next_event.team == event.team and is_possessing_event(next_event)
+            next_event
+            and next_event.team == event.team
+            and is_possessing_event(next_event)
         )
     return can_open_sequence and (
         state is None
@@ -108,8 +113,15 @@ def should_open_sequence(
 
 
 def should_close_sequence(event: Event) -> bool:
-    if isinstance(event, CLOSE_SEQUENCE):
-        return True
+    """A shot closes the sequence only when it is a goal. After a save, a block
+    or the woodwork the ball is still in play: the sequence goes on when the
+    same team gets to it first, and ends like any other when the ball goes out
+    or the opponent takes possession. Opta ends a sequence on every shot; we
+    deliberately do not, so a rebound belongs to the attack it came from.
+    """
+    if isinstance(event, ShotEvent):
+        return event.result in (ShotResult.GOAL, ShotResult.OWN_GOAL)
+    return isinstance(event, CLOSE_SEQUENCE)
 
 
 class SequenceStateBuilder(StateBuilder):
@@ -128,7 +140,7 @@ class SequenceStateBuilder(StateBuilder):
         return state
 
     def reduce_after(self, state: Sequence, event: Event) -> Sequence:
-        if isinstance(event, CLOSE_SEQUENCE):
+        if should_close_sequence(event):
             state = replace(
                 state, sequence_id=state.sequence_id + 1, team=None
             )
