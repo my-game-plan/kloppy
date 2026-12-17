@@ -31,6 +31,11 @@ AWAY = Team(team_id="away", name="Away", ground=Ground.AWAY)
 PERIOD = Period(
     id=1, start_timestamp=timedelta(0), end_timestamp=timedelta(minutes=45)
 )
+SECOND_HALF = Period(
+    id=2,
+    start_timestamp=timedelta(minutes=45),
+    end_timestamp=timedelta(minutes=90),
+)
 
 
 def _event(cls, team, result=None, qualifiers=None):
@@ -61,7 +66,7 @@ def _sequence_ids(*specs):
     for i, spec in enumerate(specs):
         kwargs = dict(
             event_id=str(i),
-            period=PERIOD,
+            period=spec.get("period", PERIOD),
             timestamp=timedelta(seconds=i),
             team=spec["team"],
             player=None,
@@ -144,3 +149,14 @@ def test_the_opponent_taking_the_ball_ends_the_sequence():
         away_pass(),
         shot(ShotResult.SAVED),
     ) == [1, 1, 2, 3]
+
+
+def test_half_time_ends_the_sequence():
+    """Also when the kick-off is not tagged as a set piece"""
+    first, second, third = _sequence_ids(
+        home_pass(),
+        shot(ShotResult.SAVED),
+        dict(home_pass(), period=SECOND_HALF),
+    )
+    assert first == second
+    assert third != second

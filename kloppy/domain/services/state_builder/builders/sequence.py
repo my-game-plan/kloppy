@@ -132,6 +132,12 @@ class SequenceStateBuilder(StateBuilder):
         return Sequence(sequence_id=0, team=None)
 
     def reduce_before(self, state: Sequence, event: Event) -> Sequence:
+        if event.prev_record and event.prev_record.period != event.period:
+            # A kick-off is not always tagged as a set piece, so the same team
+            # could carry its sequence over half-time.
+            state = replace(
+                state, sequence_id=state.sequence_id + 1, team=None
+            )
         if should_open_sequence(event, event.next_record, state):
             state = replace(
                 state, sequence_id=state.sequence_id + 1, team=event.team
